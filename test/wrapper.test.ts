@@ -38,7 +38,7 @@ interface Calls {
   spans: FakeSpan[];
 }
 
-const { calls } = vi.hoisted(() => {
+const { calls, injectHook } = vi.hoisted(() => {
   const calls: Calls = {
     init: [],
     captureException: [],
@@ -46,7 +46,26 @@ const { calls } = vi.hoisted(() => {
     addBreadcrumb: [],
     spans: [],
   };
-  return { calls };
+  // Overridable resolver for the `inject(...)` calls made inside the
+  // `provideAllStak` APP_INITIALIZER factory. Tests set `injectHook.fn` to
+  // observe which token the factory force-instantiates.
+  const injectHook: { fn: ((token: unknown) => unknown) | null } = { fn: null };
+  return { calls, injectHook };
+});
+
+// Partial-mock @angular/core so the real decorators/tokens keep working, but
+// `inject` is routed through a test-controllable hook. The `provideAllStak`
+// APP_INITIALIZER factory calls `inject(TraceService)` to force-instantiate it;
+// outside the DI graph there is no active injector, so we intercept it.
+vi.mock('@angular/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@angular/core')>();
+  return {
+    ...actual,
+    inject: (token: unknown, ...rest: unknown[]) => {
+      if (injectHook.fn) return injectHook.fn(token);
+      return (actual.inject as (...a: unknown[]) => unknown)(token, ...rest);
+    },
+  };
 });
 
 vi.mock('@allstak/js', () => {
@@ -113,6 +132,41 @@ import { TraceService } from '../src/trace-service';
 import { TraceDirective } from '../src/trace-directive';
 import { TraceClassDecorator, TraceMethodDecorator } from '../src/trace-decorators';
 import { appInitializerFactory } from '../src/module';
+import {
+  provideAllStak,
+  provideAllStakRouterInstrumentation,
+} from '../src/providers';
+import { APP_INITIALIZER, ENVIRONMENT_INITIALIZER } from '@angular/core';
+
+// `makeEnvironmentProviders` returns an opaque wrapper that stashes the real
+// provider array under the `ɵproviders` key. The tests below read it to assert
+// what `provideAllStak` wires — without standing up Angular's DI graph.
+function flattenProviders(ep: unknown): unknown[] {
+  const inner = (ep as { 'ɵproviders'?: unknown[] })['ɵproviders'] ?? [];
+  const out: unknown[] = [];
+  for (const p of inner) {
+    if (Array.isArray(p)) out.push(...flattenProviders({ 'ɵproviders': p }));
+    else out.push(p);
+  }
+  return out;
+}
+
+function hasProvideToken(providers: unknown[], token: unknown): boolean {
+  return providers.some(
+    (p) => p && typeof p === 'object' && (p as { provide?: unknown }).provide === token,
+  );
+}
+
+function appInitializerProviders(providers: unknown[]): Array<{
+  useFactory?: () => () => void;
+}> {
+  return providers.filter(
+    (p): p is { provide: unknown; useFactory: () => () => void } =>
+      !!p &&
+      typeof p === 'object' &&
+      (p as { provide?: unknown }).provide === APP_INITIALIZER,
+  );
+}
 
 beforeEach(() => {
   calls.init.length = 0;
@@ -120,6 +174,7 @@ beforeEach(() => {
   calls.captureRequest.length = 0;
   calls.addBreadcrumb.length = 0;
   calls.spans.length = 0;
+  injectHook.fn = null;
 });
 
 describe('init', () => {
@@ -367,5 +422,112 @@ describe('appInitializerFactory (NgModule path)', () => {
     expect(calls.init).toHaveLength(1);
     expect(calls.init[0].apiKey).toBe('ask_module');
     expect(calls.init[0].sdkName).toBe('allstak-angular');
+  });
+});
+
+describe('provideAllStak (standalone) auto-wires router instrumentation', () => {
+  it('runs init via an ENVIRONMENT_INITIALIZER', () => {
+    const providers = flattenProviders(provideAllStak({ apiKey: 'ask_std' }));
+    const envInit = providers.filter(
+      (p): p is { provide: unknown; useValue: () => void } =>
+        !!p &&
+        typeof p === 'object' &&
+        (p as { provide?: unknown }).provide === ENVIRONMENT_INITIALIZER,
+    );
+    expect(envInit).toHaveLength(1);
+    envInit[0].useValue();
+    expect(calls.init).toHaveLength(1);
+    expect(calls.init[0].apiKey).toBe('ask_std');
+    expect(calls.init[0].sdkName).toBe('allstak-angular');
+  });
+
+  it('registers TraceService + an APP_INITIALIZER by default (router fold-in)', () => {
+    const providers = flattenProviders(provideAllStak({ apiKey: 'ask_std' }));
+    expect(providers).toContain(TraceService);
+    expect(appInitializerProviders(providers)).toHaveLength(1);
+  });
+
+  it('the folded-in APP_INITIALIZER force-instantiates TraceService', () => {
+    const providers = flattenProviders(provideAllStak({ apiKey: 'ask_std' }));
+    const appInit = appInitializerProviders(providers)[0];
+    expect(appInit).toBeDefined();
+
+    const requested: unknown[] = [];
+    injectHook.fn = (token) => {
+      requested.push(token);
+      // Resolve TraceService to a real, router-wired instance so we can prove
+      // the navigation subscription becomes live as a result of bootstrap.
+      return new TraceService(null);
+    };
+
+    // Running the factory must call inject(TraceService) exactly once.
+    const result = appInit.useFactory!();
+    expect(requested).toEqual([TraceService]);
+    // The factory itself returns a no-op initializer.
+    expect(typeof result).toBe('function');
+    expect(result()).toBeUndefined();
+  });
+
+  it('force-instantiating TraceService makes navigation spans fire automatically', async () => {
+    const { Subject } = await import('rxjs');
+    const { NavigationStart, NavigationEnd } = await import('@angular/router');
+
+    const events = new Subject<unknown>();
+    const router = { events } as never;
+
+    const providers = flattenProviders(provideAllStak({ apiKey: 'ask_std' }));
+    const appInit = appInitializerProviders(providers)[0];
+
+    // Simulate Angular resolving TraceService during bootstrap with a Router.
+    let svc: TraceService | null = null;
+    injectHook.fn = () => (svc = new TraceService(router));
+    appInit.useFactory!();
+
+    // Without any per-route developer code, a navigation now opens a span.
+    events.next(new NavigationStart(1, '/orders'));
+    expect(calls.spans).toHaveLength(1);
+    expect(calls.spans[0].op).toBe('navigation');
+    expect(calls.addBreadcrumb[0].type).toBe('navigation');
+
+    events.next(new NavigationEnd(1, '/orders', '/orders'));
+    expect(calls.spans[0].finished).toEqual(['ok']);
+
+    svc!.ngOnDestroy();
+  });
+
+  it('omits router instrumentation when { router: false }', () => {
+    const providers = flattenProviders(
+      provideAllStak({ apiKey: 'ask_std' }, { router: false }),
+    );
+    expect(providers).not.toContain(TraceService);
+    expect(appInitializerProviders(providers)).toHaveLength(0);
+    // init is still wired.
+    expect(
+      hasProvideToken(providers, ENVIRONMENT_INITIALIZER),
+    ).toBe(true);
+  });
+
+  it('still keeps router instrumentation when { router: true } is explicit', () => {
+    const providers = flattenProviders(
+      provideAllStak({ apiKey: 'ask_std' }, { router: true }),
+    );
+    expect(providers).toContain(TraceService);
+    expect(appInitializerProviders(providers)).toHaveLength(1);
+  });
+
+  it('provideAllStakRouterInstrumentation remains exported and force-instantiates TraceService', () => {
+    const providers = flattenProviders(provideAllStakRouterInstrumentation());
+    expect(providers).toContain(TraceService);
+
+    const appInit = appInitializerProviders(providers)[0];
+    expect(appInit).toBeDefined();
+
+    const requested: unknown[] = [];
+    injectHook.fn = (token) => {
+      requested.push(token);
+      return new TraceService(null);
+    };
+    appInit.useFactory!();
+    expect(requested).toEqual([TraceService]);
   });
 });

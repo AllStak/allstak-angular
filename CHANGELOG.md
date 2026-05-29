@@ -5,6 +5,31 @@ All notable changes to `@allstak/angular` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] — 2026-05-30
+
+### Changed
+
+- `provideAllStak(config)` now folds in router/navigation instrumentation by
+  default. A standalone app that wires only `provideAllStak(...)` automatically
+  gets a `navigation` span + breadcrumb per route change — previously these
+  fired only when `provideAllStakRouterInstrumentation()` (or
+  `AllStakModule.forRoot`) was also added. The fold-in force-instantiates the
+  `providedIn: 'root'` `TraceService` via `APP_INITIALIZER`, and is a no-op when
+  `@angular/router` is absent (the service's `Router` dependency is
+  `@Optional()`). Behavior is preserved for existing apps: adding
+  `provideAllStakRouterInstrumentation()` alongside `provideAllStak(...)` is
+  idempotent because `TraceService` is a singleton, so the subscription is wired
+  exactly once.
+
+### Added
+
+- `provideAllStak(config, { router: false })` — opt out of the automatic
+  navigation instrumentation fold-in. `provideAllStakRouterInstrumentation()`
+  remains exported for explicit wiring or for re-enabling navigation spans when
+  the fold-in is disabled.
+
+[0.2.0]: https://github.com/AllStak/allstak-angular/releases/tag/v0.2.0
+
 ## [0.1.0] — 2026-05-29
 
 Initial release of the official AllStak SDK for Angular.
