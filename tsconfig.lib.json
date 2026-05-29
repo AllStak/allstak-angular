@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./dist/out-tsc",
+    "declarationMap": true,
+    "types": ["node"]
+  },
+  "exclude": ["test/**/*.ts", "**/*.spec.ts", "**/*.test.ts"],
+  "include": ["src/**/*.ts", "public-api.ts"]
+}

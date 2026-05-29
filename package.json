@@ -1,0 +1,72 @@
+{
+  "name": "@allstak/angular",
+  "version": "0.1.0",
+  "description": "Official AllStak SDK for Angular — error tracking, structured logs, distributed tracing, and observability for Angular applications.",
+  "keywords": [
+    "angular",
+    "observability",
+    "error-tracking",
+    "logging",
+    "monitoring",
+    "tracing",
+    "allstak"
+  ],
+  "homepage": "https://allstak.sa",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AllStak/allstak-angular.git"
+  },
+  "bugs": "https://github.com/AllStak/allstak-angular/issues",
+  "license": "MIT",
+  "author": "AllStak <sdk@allstak.sa>",
+  "sideEffects": false,
+  "scripts": {
+    "gen:version": "node scripts/gen-version.mjs",
+    "prebuild": "npm run gen:version",
+    "build": "ng-packagr -p ng-package.json",
+    "postbuild": "node scripts/fix-dist-manifest.mjs",
+    "pretypecheck": "npm run gen:version",
+    "typecheck": "tsc --noEmit -p tsconfig.lib.json",
+    "pretest": "npm run gen:version",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "@angular/common": ">=14.0.0 <19.0.0",
+    "@angular/core": ">=14.0.0 <19.0.0",
+    "@angular/router": ">=14.0.0 <19.0.0",
+    "rxjs": "^6.5.5 || ^7.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@angular/router": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "@allstak/js": "^0.3.0",
+    "tslib": "^2.3.0"
+  },
+  "devDependencies": {
+    "@angular/common": "^18.2.0",
+    "@angular/compiler": "^18.2.0",
+    "@angular/compiler-cli": "^18.2.0",
+    "@angular/core": "^18.2.0",
+    "@angular/router": "^18.2.0",
+    "@types/node": "^22.0.0",
+    "ng-packagr": "^18.2.0",
+    "rxjs": "^7.8.0",
+    "typescript": "~5.5.4",
+    "vitest": "^2.1.0",
+    "zone.js": "~0.14.0"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "registry": "https://registry.npmjs.org/"
+  }
+}
