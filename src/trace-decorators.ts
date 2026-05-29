@@ -62,7 +62,7 @@ export function TraceClassDecorator(options: TraceDecoratorOptions) {
   };
 }
 
-/** Alias matching the parity naming. */
+/** Alias for the alternate naming. */
 export const TraceClass = TraceClassDecorator;
 
 /**
@@ -105,7 +105,7 @@ export function TraceMethodDecorator(options: TraceDecoratorOptions) {
   };
 }
 
-/** Alias matching the parity naming. */
+/** Alias for the alternate naming. */
 export const TraceMethod = TraceMethodDecorator;
 
 function finishSpan(span: unknown): void {
